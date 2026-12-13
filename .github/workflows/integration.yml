@@ -1,0 +1,43 @@
+# Graylog 7.2 with MongoDB and OpenSearch (test/integration/compose.yml, heaps capped, about
+# 2.5 GB) receives GELF over UDP and TCP from Traefik with the plugin. Runs on pull requests that
+# change the plugin or the tests, and always on main and tags.
+name: integration
+
+on:
+  pull_request:
+    paths:
+      - "**.go"
+      - .traefik.yml
+      - go.mod
+      - test/**
+      - .github/workflows/**
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  graylog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LOG_DIR: ${{ github.workspace }}/integration-logs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker info --format 'host {{.NCPU}} CPUs, {{.MemTotal}} bytes memory'
+      - run: sh test/integration/run.sh
+      # Container logs only on failure, with the per-run Graylog credentials replaced by run.sh.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-logs
+          path: integration-logs/
+          retention-days: 7
