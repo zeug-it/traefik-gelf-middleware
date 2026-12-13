@@ -1,0 +1,50 @@
+http:
+  routers:
+    udp:
+      rule: PathPrefix(`/udp`)
+      entryPoints: [web]
+      middlewares: [gelf-udp]
+      service: whoami
+    # A third instance: gzip with small chunks, so even a compressed message is chunked.
+    gzip:
+      rule: PathPrefix(`/gzip`)
+      entryPoints: [web]
+      middlewares: [gelf-gzip]
+      service: whoami
+    tcp:
+      rule: PathPrefix(`/tcp`)
+      entryPoints: [web]
+      middlewares: [gelf-tcp]
+      service: whoami
+  # Default masking (mask, /24) of the address from X-Forwarded-For; the test sends a known one.
+  middlewares:
+    gelf-udp:
+      plugin:
+        gelf:
+          address: graylog:12201
+          protocol: udp
+          clientIP:
+            source: xForwardedFor
+    gelf-gzip:
+      plugin:
+        gelf:
+          address: graylog:12201
+          protocol: udp
+          clientIP:
+            source: xForwardedFor
+          udp:
+            chunkSize: 300
+            compression: gzip
+    gelf-tcp:
+      plugin:
+        gelf:
+          address: graylog:12201
+          protocol: tcp
+          reconnectBackoffMax: 2s
+          clientIP:
+            source: xForwardedFor
+  services:
+    whoami:
+      loadBalancer:
+        servers:
+          - url: http://whoami:80

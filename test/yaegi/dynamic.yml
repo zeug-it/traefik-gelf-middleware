@@ -1,0 +1,93 @@
+http:
+  routers:
+    whoami:
+      rule: PathPrefix(`/`)
+      entryPoints: [web]
+      middlewares: [gelf]
+      service: whoami
+    # A second router to the same service: its own middleware instance, the same GELF target.
+    two:
+      rule: PathPrefix(`/two`)
+      entryPoints: [web]
+      middlewares: [gelf]
+      service: whoami
+    big:
+      rule: PathPrefix(`/big`)
+      entryPoints: [web]
+      middlewares: [gelf-big]
+      service: whoami
+    # hash mode: reads the salt file baked into the image (Dockerfile).
+    hash:
+      rule: PathPrefix(`/hash`)
+      entryPoints: [web]
+      middlewares: [gelf-hash]
+      service: whoami
+    # tcp/tls: TCP framing, reconnection after /tcp/restart, TLS with the listener's CA (gelf/main.go).
+    tcp:
+      rule: PathPrefix(`/tcp`)
+      entryPoints: [web]
+      middlewares: [gelf-tcp]
+      service: whoami
+    tls:
+      rule: PathPrefix(`/tls`)
+      entryPoints: [web]
+      middlewares: [gelf-tls]
+      service: whoami
+    sse:
+      rule: PathPrefix(`/sse`)
+      entryPoints: [web]
+      middlewares: [gelf]
+      service: sse
+  middlewares:
+    gelf:
+      plugin:
+        gelf:
+          address: 127.0.0.1:12201
+          protocol: udp
+    gelf-big:
+      plugin:
+        gelf:
+          address: 127.0.0.1:12201
+          protocol: udp
+          udp:
+            chunkSize: 100
+            compression: gzip
+    gelf-hash:
+      plugin:
+        gelf:
+          address: 127.0.0.1:12201
+          protocol: udp
+          clientIP:
+            source: xForwardedFor
+          ipMasking:
+            mode: hash
+            hashSaltFile: /etc/traefik/gelf-salt
+          query:
+            mode: redact
+            redactParams: [ip]
+          headers:
+            include: [User-Agent, Referer, X-Forwarded-For, X-Real-Ip, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Client-Ip]
+    gelf-tcp:
+      plugin:
+        gelf:
+          address: 127.0.0.1:12201
+          protocol: tcp
+          reconnectBackoffMax: 2s
+    gelf-tls:
+      plugin:
+        gelf:
+          address: 127.0.0.1:12202
+          protocol: tcp
+          tls:
+            enabled: true
+            caFile: /tmp/gelf-ca.pem
+            serverName: gelf.test
+  services:
+    whoami:
+      loadBalancer:
+        servers:
+          - url: http://@BACKEND@:80
+    sse:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8081

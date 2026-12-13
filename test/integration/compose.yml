@@ -1,0 +1,67 @@
+# Graylog integration test stack, started by run.sh (which sets every variable used here).
+# No published ports: run.sh reaches Graylog and Traefik through "exec", so parallel runs on one
+# host do not collide. Heaps are capped to keep the stack at about 2.5 GB.
+services:
+  mongodb:
+    image: ${MONGODB_IMAGE:?}
+    command: [--wiredTigerCacheSizeGB, "0.25"]
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "db.adminCommand('ping').ok"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # Self-managed OpenSearch instead of the Data Node: with elasticsearch_hosts set Graylog skips
+  # its interactive preflight setup. Single-node discovery skips the bootstrap checks
+  # (vm.max_map_count), which a shared CI host may not satisfy.
+  opensearch:
+    image: ${OPENSEARCH_IMAGE:?}
+    environment:
+      discovery.type: single-node
+      action.auto_create_index: "false"
+      bootstrap.memory_lock: "false"
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    healthcheck:
+      test: [CMD-SHELL, "curl -fs 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' > /dev/null"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+
+  graylog:
+    image: ${GRAYLOG_IMAGE:?}
+    depends_on:
+      mongodb: { condition: service_healthy }
+      opensearch: { condition: service_healthy }
+    environment:
+      # Random per run (run.sh); never committed.
+      GRAYLOG_PASSWORD_SECRET: ${GRAYLOG_PASSWORD_SECRET:?}
+      GRAYLOG_ROOT_PASSWORD_SHA2: ${GRAYLOG_ROOT_PASSWORD_SHA2:?}
+      GRAYLOG_HTTP_BIND_ADDRESS: 0.0.0.0:9000
+      GRAYLOG_HTTP_EXTERNAL_URI: http://127.0.0.1:9000/
+      GRAYLOG_MONGODB_URI: mongodb://mongodb:27017/graylog
+      GRAYLOG_ELASTICSEARCH_HOSTS: http://opensearch:9200
+      # Appended to the image's JVM options by its entrypoint.
+      GRAYLOG_SERVER_JAVA_OPTS: -Xms512m -Xmx512m
+    healthcheck:
+      # ALIVE once the server is running and takes messages.
+      test: [CMD-SHELL, "curl -fs http://127.0.0.1:9000/api/system/lbstatus | grep -q ALIVE"]
+      interval: 2s
+      timeout: 5s
+      retries: 150
+
+  whoami:
+    image: ${WHOAMI_IMAGE:?}
+
+  traefik:
+    image: ${TRAEFIK_TEST_IMAGE:?}
+    depends_on: [whoami]
+    # trustedIPs keeps the X-Forwarded-For header that run.sh sends from inside the container.
+    command:
+      - --entryPoints.web.address=:8080
+      - --entryPoints.web.forwardedHeaders.trustedIPs=127.0.0.1/32
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --experimental.localPlugins.gelf.moduleName=github.com/zeug-it/traefik-gelf-middleware
+      - --log.level=INFO
+      - --log.noColor=true

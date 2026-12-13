@@ -1,0 +1,11 @@
+displayName: GELF Request Log
+type: middleware
+
+import: github.com/zeug-it/traefik-gelf-middleware
+
+summary: Sends one GELF 1.1 message per HTTP request to Graylog over UDP or TCP.
+
+# The catalog starts the plugin with this configuration; UDP needs no reachable target.
+testData:
+  address: 127.0.0.1:12201
+  protocol: udp
